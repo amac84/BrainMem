@@ -15,6 +15,7 @@ Each result includes `score_breakdown` keys:
 - `goal_relevance` — whether project cue aligns with memory project
 - `open_loop_activation` — first-class boost for open loops
 - `recency_bonus` — bounded recency gain
+- `strength` — memory strength, which adds `0.1 * strength` to the score
 - `graph_activation` — associative cue-spread activation score
 - `pattern_overlap_with_top` — overlap ratio against top activated memory
 - `pattern_separation_required` — set to `1.0` for near-duplicate contenders
@@ -27,9 +28,10 @@ This is intended to reduce same-topic/same-person adjacent-day interference.
 
 ## Competition + inhibition behavior
 
-After selecting a winner, the engine applies bounded inhibition to competing memories within the leading cue’s competition set:
+After selecting a winner, the engine applies bounded inhibition to competing memories within the leading cue’s competitors (memories that lost this recall, share the winner's project and match a person,
+project, action or token cue in the query):
 
-- decrement strength by `loser_penalty` (default 0.15)
-- clamp at `min_strength` (default 0.05)
+- decrement strength by `loser_penalty` (default 0.03)
+- never below `min_strength` (default 0.25), so inhibition alone cannot archive a memory
 
 Strength changes are written to `indexes/strength_table.json` so inhibition is auditable and reversible.

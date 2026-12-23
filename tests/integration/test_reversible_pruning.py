@@ -38,7 +38,7 @@ def test_reversible_pruning_moves_low_strength_event_to_archive(tmp_path: Path) 
     strength_table = config.indexes_dir / "strength_table.json"
     strength_table.write_text(
         '{"ev-old":{"path":"%s","strength":0.05,"updated_at":"2026-01-01T00:00:00+00:00"}}'
-        % str(old_event_path),
+        % old_event_path.as_posix(),
         encoding="utf-8",
     )
 

@@ -13,7 +13,7 @@ def _run_cli(repo_root: Path, args: list[str]) -> dict:
     existing_pythonpath = env.get("PYTHONPATH", "")
     project_pythonpath = str(workspace_root / "src")
     env["PYTHONPATH"] = (
-        f"{project_pythonpath}:{existing_pythonpath}"
+        f"{project_pythonpath}{os.pathsep}{existing_pythonpath}"
         if existing_pythonpath
         else project_pythonpath
     )

@@ -8,8 +8,7 @@ This document describes the 02:00 local maintenance run for BrainMem.
 PYTHONPATH=src python3 -m brainmem.cli --root /workspace consolidate \
   --date 2026-04-07 \
   --boundary-threshold 0.45 \
-  --apply-reconsolidation \
-  --apply-forgetting
+  --apply-reconsolidation
 ```
 
 ## What runs
@@ -25,7 +24,7 @@ PYTHONPATH=src python3 -m brainmem.cli --root /workspace consolidate \
    - Applies queued reconsolidation patches with conflict checks.
    - Updates `indexes/claim_graph.json`.
 4. **Forgetting pass**
-   - Applies decay and renormalization on `indexes/strength_table.json`.
+   - Applies decay to `indexes/strength_table.json`.
    - Moves low-strength memories into `memory/archive/` (reversible pruning).
 
 ## Output fields
@@ -42,6 +41,6 @@ PYTHONPATH=src python3 -m brainmem.cli --root /workspace consolidate \
 
 ## Operational notes
 
-- Reconsolidation and forgetting are independently toggleable via CLI flags.
+- Forgetting runs by default (`--skip-forgetting` turns it off); reconsolidation needs `--apply-reconsolidation`.
 - Archive moves are reversible while files remain in `memory/archive`.
 - Derived indexes are rebuildable and not canonical memory substrate.

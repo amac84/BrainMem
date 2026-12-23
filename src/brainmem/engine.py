@@ -21,6 +21,7 @@ from .open_loops import create_open_loop, match_open_loops
 from .identity_goal_prior import (
     ensure_identity_goal_files,
     load_goal_tags,
+    load_identity_tags,
     score_identity_goal_prior,
     update_identity_and_goals_from_event,
 )
@@ -28,7 +29,6 @@ from .recall_scoring import score_candidate
 from .reconsolidation import (
     commit_reconsolidation_queue,
     labilize_memory,
-    queue_patch,
 )
 from .action_scripts import extract_script_signature, rank_scripts_for_query, upsert_script_from_event
 from .simulation_planner import (
@@ -122,6 +122,8 @@ class BrainMemEngine:
             record,
             threshold=self.config.encoding_threshold,
             weights=self.config.encoding_weights,
+            identity_tags=load_identity_tags(self.config.identity_dir),
+            goal_tags=load_goal_tags(self.config.goals_dir),
         )
         durable = decision.promoted
         target_path = stream_path
@@ -202,6 +204,7 @@ class BrainMemEngine:
             adjacency,
         )
         graph_map = {result.memory_id: result for result in graph_results}
+        strength_table = self._read_json(self.config.indexes_dir / "strength_table.json", {})
 
         for path in sorted(self.config.events_dir.glob("**/*.md")):
             metadata, body = read_markdown(path)
@@ -244,11 +247,14 @@ class BrainMemEngine:
                     candidate.score_breakdown["pattern_separation_hint"] = graph_activation.pattern_separation_hint
             else:
                 candidate.score_breakdown["graph_activation"] = 0.0
+            strength = float(strength_table.get(memory_id, {}).get("strength", 0.55))
+            candidate.total_score = round(candidate.total_score + 0.1 * strength, 6)
+            candidate.score_breakdown["strength"] = round(strength, 6)
             matches.append(candidate)
         matches.sort(key=lambda item: item.total_score, reverse=True)
         selected = matches[: request.top_k]
-        self._update_competition_inhibition(request, selected)
-        self._mark_recalled_memories_labilized(selected, request)
+        self._update_competition_inhibition(request, selected, matches[request.top_k :])
+        self._mark_recalled_memories_labilized(selected)
         self._apply_open_loop_boost(selected, open_loop_hits)
         self._apply_action_script_boost(selected, action_script_hits)
         return selected
@@ -360,20 +366,35 @@ class BrainMemEngine:
         self._write_json(path, adjacency)
         return adjacency
 
-    def _update_competition_inhibition(self, request: RecallRequest, selected: list[RecallMatch]) -> None:
-        if not selected or not request.cues:
+    def _update_competition_inhibition(
+        self,
+        request: RecallRequest,
+        selected: list[RecallMatch],
+        passed_over: list[RecallMatch],
+    ) -> None:
+        if not selected:
             return
         strength_path = self.config.indexes_dir / "strength_table.json"
         strength_table = self._read_json(strength_path, {})
-        competition_path = self.config.indexes_dir / "competition_sets.json"
-        competition_sets = self._read_json(competition_path, {})
-
         winner = selected[0]
-        cue = request.cues[0]
-        affected = apply_competitor_inhibition(
+
+        # A competitor lost this recall, is in the winner's project and matches
+        # something the query is about. Shared mood, mode or place is not enough.
+        about = {
+            cue
+            for cue in request.cues
+            if cue.startswith(("person:", "project:", "action:", "token:")) and cue != "project:general"
+        }
+        winner_projects = {cue for cue in winner.cues if cue.startswith("project:")}
+        competitors = [
+            match.memory_id
+            for match in passed_over
+            if about & set(match.cues) and winner_projects & set(match.cues)
+        ]
+        apply_competitor_inhibition(
             winner_event_id=winner.memory_id,
-            cue=cue,
-            competition_sets=competition_sets,
+            cue="query",
+            competition_sets={"query": competitors},
             strength_table=strength_table,
             policy=InhibitionPolicy(),
         )
@@ -383,28 +404,33 @@ class BrainMemEngine:
         winner_entry["inhibition_level"] = max(0.0, float(winner_entry.get("inhibition_level", 0.0)) - 0.03)
         winner_entry["last_recalled_at"] = utc_now_iso()
         winner_entry["updated_at"] = utc_now_iso()
-        if affected:
-            self._write_json(strength_path, strength_table)
-        elif winner.memory_id in strength_table:
-            self._write_json(strength_path, strength_table)
+        self._write_json(strength_path, strength_table)
 
-    def _mark_recalled_memories_labilized(self, selected: list[RecallMatch], request: RecallRequest) -> None:
-        evidence_note = (
-            f"recall_cues={','.join(request.cues[:8])};"
-            f"people={','.join(request.people[:4])};project={request.project}"
-        )
+    def _mark_recalled_memories_labilized(self, selected: list[RecallMatch]) -> None:
+        # Recall opens a memory to revision but is not evidence for any claim,
+        # so it queues no patch. Patches come from new information.
         for match in selected:
             labilize_memory(match.path)
-            claim = f"Recall trace: {evidence_note}; excerpt={match.excerpt[:100]}"
-            queue_patch(
-                queue_dir=self.config.reconsolidation_queue_dir,
-                memory_path=match.path,
-                memory_id=match.memory_id,
-                claim=claim,
-                evidence_anchor=match.anchor or f"auto:{match.memory_id}",
-                confidence_delta=0.02,
-                expected_project=request.project.lower(),
-            )
+
+    def register_open_loop(
+        self,
+        *,
+        intent: str,
+        next_action: str,
+        trigger: str,
+        tension: float,
+        created_from_memory_id: str = "",
+    ) -> dict[str, Any]:
+        loop = create_open_loop(
+            open_loops_dir=self.config.open_loops_dir,
+            intent=intent,
+            trigger_cues=[cue.strip() for cue in trigger.split(",") if cue.strip()],
+            next_action=next_action,
+            closure_condition="Explicit completion or user cancellation",
+            tension=tension,
+            source_anchor=f"event_id={created_from_memory_id}" if created_from_memory_id else "",
+        )
+        return {"loop_id": loop.loop_id, "path": str(self.config.open_loops_dir / f"{loop.loop_id}.md")}
 
     def _maybe_create_open_loop(self, event_path: Path, metadata_payload: dict[str, Any], text: str) -> None:
         cues = [str(c) for c in metadata_payload.get("cues", [])]
@@ -418,7 +444,7 @@ class BrainMemEngine:
             for cue in cues
             if cue.startswith(("project:", "person:", "action:", "tool:", "place:", "emotion:", "token:"))
         ][:8]
-        loop_path = create_open_loop(
+        loop = create_open_loop(
             open_loops_dir=self.config.open_loops_dir,
             intent=f"Resolve unresolved task from {metadata_payload.get('event_id')}",
             trigger_cues=trigger_cues,
@@ -430,7 +456,7 @@ class BrainMemEngine:
         metadata_payload["cues"] = sorted(set(cues))
         write_markdown(event_path, metadata_payload, text)
         refreshed_meta, refreshed_body = read_markdown(event_path)
-        refreshed_meta["open_loop_path"] = str(loop_path)
+        refreshed_meta["open_loop_path"] = str(self.config.open_loops_dir / f"{loop.loop_id}.md")
         write_markdown(event_path, refreshed_meta, refreshed_body)
         self._update_associative_indexes()
 

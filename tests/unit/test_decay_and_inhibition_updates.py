@@ -19,7 +19,7 @@ def test_forgetting_decay_reduces_strength_for_older_memory(tmp_path: Path) -> N
         (
             '{\n'
             '  "ev-old": {\n'
-            f'    "path": "{event_path}",\n'
+            f'    "path": "{event_path.as_posix()}",\n'
             '    "strength": 0.8,\n'
             f'    "updated_at": "{old_time}"\n'
             "  }\n"
@@ -53,7 +53,7 @@ def test_forgetting_archives_below_threshold(tmp_path: Path) -> None:
         (
             '{\n'
             '  "ev-low": {\n'
-            f'    "path": "{event_path}",\n'
+            f'    "path": "{event_path.as_posix()}",\n'
             '    "strength": 0.01,\n'
             f'    "updated_at": "{datetime.now(timezone.utc).replace(microsecond=0).isoformat()}"\n'
             "  }\n"
