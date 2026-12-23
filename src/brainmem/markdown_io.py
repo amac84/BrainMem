@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -84,26 +85,26 @@ def _parse_yaml_like_lines(lines: list[str]) -> dict[str, Any]:
 
 
 def _dump_yaml_like_dict(data: dict[str, Any]) -> list[str]:
-    lines: list[str] = []
-    for key, value in data.items():
-        if isinstance(value, dict):
-            lines.append(f"{key}:")
-            for nkey, nvalue in value.items():
-                lines.append(f"  {nkey}: {_dump_scalar(nvalue)}")
-        elif isinstance(value, list):
-            lines.append(f"{key}: [{', '.join(_dump_scalar(v) for v in value)}]")
-        else:
-            lines.append(f"{key}: {_dump_scalar(value)}")
-    return lines
+    return [f"{key}: {_dump_scalar(value)}" for key, value in data.items()]
 
 
 def _parse_scalar(value: str) -> Any:
+    # Values are written as JSON. Anything else is a plain word or a file from
+    # the older format, which is still read the old way.
+    if value.startswith(('"', "[", "{")):
+        try:
+            return json.loads(value)
+        except json.JSONDecodeError:
+            pass
+    return _parse_plain(value)
+
+
+def _parse_plain(value: str) -> Any:
     if value.startswith("[") and value.endswith("]"):
         inner = value[1:-1].strip()
         if not inner:
             return []
-        parts = [p.strip() for p in inner.split(",")]
-        return [_parse_scalar(part) for part in parts]
+        return [_parse_scalar(part.strip()) for part in inner.split(",")]
     lowered = value.lower()
     if lowered == "true":
         return True
@@ -116,19 +117,13 @@ def _parse_scalar(value: str) -> Any:
             return float(value)
         return int(value)
     except ValueError:
-        if (value.startswith("{") and value.endswith("}")) or (
-            value.startswith("[") and value.endswith("]")
-        ):
-            try:
-                return json.loads(value)
-            except json.JSONDecodeError:
-                pass
         return value
 
 
+_PLAIN_SAFE = re.compile(r"[A-Za-z_](?:[A-Za-z0-9_./ -]*[A-Za-z0-9_./-])?")
+
+
 def _dump_scalar(value: Any) -> str:
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if value is None:
-        return "null"
-    return str(value)
+    if isinstance(value, str) and _PLAIN_SAFE.fullmatch(value) and _parse_plain(value) == value:
+        return value
+    return json.dumps(value, default=str)

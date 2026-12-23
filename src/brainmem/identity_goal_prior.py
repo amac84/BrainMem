@@ -145,6 +145,14 @@ def load_goal_tags(goals_dir: Path) -> list[str]:
     return tags
 
 
+def load_identity_tags(identity_dir: Path) -> list[str]:
+    identity_file = identity_dir / "identity.md"
+    if not identity_file.exists():
+        return []
+    _, body = read_markdown(identity_file)
+    return [line.strip()[2:].strip().lower() for line in body.splitlines() if line.strip().startswith("- ")]
+
+
 def compute_identity_goal_relevance(
     *,
     cues: list[str],

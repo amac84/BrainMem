@@ -28,10 +28,10 @@ def _parse_iso(value: str) -> datetime | None:
 
 @dataclass(slots=True)
 class ForgettingPolicy:
-    decay_lambda_per_day: float = 0.08
+    decay_lambda_per_day: float = 0.01  # unused memories archive after ~4 months
     prune_threshold: float = 0.18
     archive_retention_days: int = 30
-    renormalize_target_mean: float = 0.5
+    renormalize_target_mean: float | None = None  # rescaling undoes decay
     inhibition_recovery_cap_days: int = 10
 
 
@@ -116,7 +116,7 @@ def run_forgetting_pass(
         for v in strength_table.values()
         if not bool(v.get("archived", False))
     ]
-    if active_strengths:
+    if active_strengths and cfg.renormalize_target_mean is not None:
         mean_strength = sum(active_strengths) / len(active_strengths)
         if mean_strength > 0:
             scale = cfg.renormalize_target_mean / mean_strength

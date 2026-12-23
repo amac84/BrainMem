@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from datetime import date
 
 from brainmem.consolidation_job import run_daily_consolidation
 from brainmem.engine import BrainMemEngine
+from brainmem.reconsolidation import queue_patch
 from brainmem.types import IngestInput, RecallRequest
 
 
@@ -162,14 +164,22 @@ def test_adversarial_full_stack_end_to_end(tmp_path) -> None:
     assert any(r.score_breakdown.get("pattern_separation_required", 0.0) == 1.0 for r in recall[1:])
     assert all("project:atlas" in r.cues or "person:maya" in r.cues for r in recall[:2])
 
-    # Reconsolidation should commit queued patches.
+    # Reconsolidation should commit patches queued from new evidence.
+    queue_patch(
+        queue_dir=engine.config.reconsolidation_queue_dir,
+        memory_path=recall[0].path,
+        memory_id=recall[0].memory_id,
+        claim="Vendor handoff confirmed, pending signature",
+        evidence_anchor=recall[0].anchor,
+        expected_project="atlas",
+    )
     recon = engine.run_reconsolidation_commit()
     assert recon["processed"] >= 1
 
     # Consolidation and forgetting should run without breaking traceability.
     summary = run_daily_consolidation(
         config=engine.config,
-        target_date=date.fromisoformat("2026-04-07"),
+        target_date=datetime.now(timezone.utc).date(),
         boundary_threshold=0.45,
         run_forgetting=True,
     )

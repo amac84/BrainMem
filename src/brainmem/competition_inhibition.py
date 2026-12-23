@@ -9,8 +9,8 @@ from typing import Any
 
 @dataclass(slots=True)
 class InhibitionPolicy:
-    loser_penalty: float = 0.15
-    min_strength: float = 0.05
+    loser_penalty: float = 0.03
+    min_strength: float = 0.25  # above the archive threshold
     default_strength: float = 0.55
     recovery_rate_per_day: float = 0.06
     rebound_strength_factor: float = 0.4
@@ -48,9 +48,9 @@ def apply_competitor_inhibition(
             continue
         entry = strength_table.setdefault(event_id, {})
         current = float(entry.get("strength", cfg.default_strength))
-        updated = max(cfg.min_strength, round(current - cfg.loser_penalty, 6))
+        updated = min(current, max(cfg.min_strength, round(current - cfg.loser_penalty, 6)))
         inhibition_level = float(entry.get("inhibition_level", 0.0))
-        inhibition_level = round(min(1.0, inhibition_level + cfg.loser_penalty), 6)
+        inhibition_level = round(min(1.0, inhibition_level + current - updated), 6)
         entry["strength"] = updated
         entry["inhibition_level"] = inhibition_level
         entry["last_inhibited_at"] = now_iso
